@@ -26,7 +26,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
 
         val title = TextView(this).apply {
-            text = "ClashFarm 0.9.0"
+            text = "ClashFarm 0.9.1"
             textSize = 28f
             gravity = Gravity.CENTER
         }
@@ -88,7 +88,7 @@ class MainActivity : Activity() {
             }
         }
         val info = TextView(this).apply {
-            text = "A versão 0.9.0 abre o Clash of Clans ao iniciar e testa a navegação automática Batalha → Procurar partida → Atacar, a leitura dos recursos e o toque em Voltar ao fim da batalha. Deixe o jogo na vila inicial ao iniciar. A soltura automática de Super Servos, heróis e máquina de cerco ainda não está implementada; quando encontrar uma vila válida, faça o ataque manualmente."
+            text = "A versão 0.9.1 abre o Clash of Clans ao iniciar e testa a navegação automática Batalha → Procurar partida → Atacar, a leitura dos recursos e o toque em Voltar ao fim da batalha. Deixe o jogo na vila inicial ao iniciar. A soltura automática de Super Servos, heróis e máquina de cerco ainda não está implementada; quando encontrar uma vila válida, faça o ataque manualmente."
             textSize = 13f
             gravity = Gravity.CENTER
         }
