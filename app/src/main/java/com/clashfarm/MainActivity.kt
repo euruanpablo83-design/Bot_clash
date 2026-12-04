@@ -26,7 +26,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
 
         val title = TextView(this).apply {
-            text = "ClashFarm 0.8.0"
+            text = "ClashFarm 0.9.0"
             textSize = 28f
             gravity = Gravity.CENTER
         }
@@ -64,7 +64,18 @@ class MainActivity : Activity() {
                 GameAccessibilityService.waitingForReturn = false
                 GameAccessibilityService.navigatingToSearch = true
                 GameAccessibilityService.monitoring = true
-                GameAccessibilityService.latestStatus = "Automação ativada. Deixe o jogo na vila inicial."
+                GameAccessibilityService.latestStatus = "Automação ativada. Abrindo Clash of Clans..."
+                try {
+                    val gameIntent = packageManager.getLaunchIntentForPackage("com.supercell.clashofclans")
+                    if (gameIntent == null) {
+                        GameAccessibilityService.latestStatus = "Clash of Clans não encontrado. Verifique se está instalado."
+                    } else {
+                        gameIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        startActivity(gameIntent)
+                    }
+                } catch (e: Exception) {
+                    GameAccessibilityService.latestStatus = "Não foi possível abrir o Clash of Clans."
+                }
             }
         }
         val stop = Button(this).apply {
@@ -77,7 +88,7 @@ class MainActivity : Activity() {
             }
         }
         val info = TextView(this).apply {
-            text = "A versão 0.8.0 testa a navegação automática Batalha → Procurar partida → Atacar, a leitura dos recursos e o toque em Voltar ao fim da batalha. Deixe o jogo na vila inicial ao iniciar. A soltura automática de Super Servos, heróis e máquina de cerco ainda não está implementada; quando encontrar uma vila válida, faça o ataque manualmente."
+            text = "A versão 0.9.0 abre o Clash of Clans ao iniciar e testa a navegação automática Batalha → Procurar partida → Atacar, a leitura dos recursos e o toque em Voltar ao fim da batalha. Deixe o jogo na vila inicial ao iniciar. A soltura automática de Super Servos, heróis e máquina de cerco ainda não está implementada; quando encontrar uma vila válida, faça o ataque manualmente."
             textSize = 13f
             gravity = Gravity.CENTER
         }
