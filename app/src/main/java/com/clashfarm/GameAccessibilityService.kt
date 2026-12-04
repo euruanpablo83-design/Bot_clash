@@ -128,7 +128,7 @@ class GameAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
-        if (::recognizer.isInitialized) recognizer.close()
+        recognizer.close()
         super.onDestroy()
     }
 
