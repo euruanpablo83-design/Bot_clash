@@ -3,6 +3,8 @@ package com.clashfarm
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
 import android.widget.Button
@@ -11,6 +13,15 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 class MainActivity : Activity() {
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private val statusUpdater = object : Runnable {
+        override fun run() {
+            statusView?.text = "Status: ${GameAccessibilityService.latestStatus}"
+            uiHandler.postDelayed(this, 1000)
+        }
+    }
+    private var statusView: TextView? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -29,6 +40,7 @@ class MainActivity : Activity() {
             textSize = 15f
             gravity = Gravity.CENTER
         }
+        statusView = status
         val goldInput = EditText(this).apply {
             hint = "Ouro mínimo (ex.: 500000)"
             inputType = 2
@@ -83,5 +95,11 @@ class MainActivity : Activity() {
             addView(info)
         }
         setContentView(layout)
+        uiHandler.post(statusUpdater)
+    }
+
+    override fun onDestroy() {
+        uiHandler.removeCallbacks(statusUpdater)
+        super.onDestroy()
     }
 }
