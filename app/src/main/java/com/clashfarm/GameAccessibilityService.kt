@@ -27,6 +27,7 @@ class GameAccessibilityService : AccessibilityService() {
     // 0 = aguardando vila inicial; 1 = aguardando menu Multijogador;
     // 2 = aguardando botão Encontrar partida; 3 = aguardando carregar a busca.
     private var resumeStep = 0
+    private var tappingConfirmedReturn = false
 
     private val repeatScan = object : Runnable {
         override fun run() {
@@ -231,10 +232,37 @@ class GameAccessibilityService : AccessibilityService() {
 
     private fun handleReturnScreen(text: Text) {
         if (!monitoring || !waitingForReturn) return
-        // Modo de segurança: depois de encontrar uma vila, nenhuma ação de toque
-        // é permitida durante a batalha. O OCR não pode confundir VOLTAR com
-        // ENCERRAR BATALHA e provocar um toque perigoso.
-        publish("VILA ENCONTRADA. Modo seguro: não vou tocar em ENCERRAR nem em VOLTAR. Faça o ataque e retorne manualmente à vila inicial.")
+        val candidates = textCandidates(text)
+        val w = screenWidth.toFloat().coerceAtLeast(1f)
+        val h = screenHeight.toFloat().coerceAtLeast(1f)
+
+        // Nunca tocar se a tela ainda mostrar a opção de encerrar a batalha.
+        val hasEndBattle = candidates.any {
+            it.first.contains("ENCERRAR") || it.first.contains("RENDIR")
+        }
+        if (hasEndBattle) {
+            publish("Batalha em andamento. Botão Encerrar detectado; toque automático bloqueado.")
+            return
+        }
+
+        // A tela de resultado tem as estrelas acima e VOLTAR centralizado
+        // na faixa inferior. Exigimos o texto exato e a posição central.
+        val back = candidates.firstOrNull {
+            it.first == "VOLTAR" &&
+                it.second in (w * 0.35f)..(w * 0.65f) &&
+                it.third > h * 0.72f
+        }
+        if (back != null) {
+            tappingConfirmedReturn = true
+            publish("Tela de resultado reconhecida. Tocando em VOLTAR no centro inferior…")
+            tapAt(back.second, back.third) {
+                tappingConfirmedReturn = false
+                resumeStep = 1
+                scheduleNextScan()
+            }
+        } else {
+            publish("VILA ENCONTRADA. Aguardando a tela de resultado com VOLTAR no centro inferior. Nenhum outro botão será tocado.")
+        }
     }
 
     private fun parseLootRegion(text: Text, width: Int, height: Int): Loot? {
@@ -269,7 +297,7 @@ class GameAccessibilityService : AccessibilityService() {
     private fun tapAt(x: Float, y: Float, onCompleted: () -> Unit) {
         if (!monitoring) return
         // Bloqueio absoluto de gestos após encontrar uma vila válida.
-        if (waitingForReturn) {
+        if (waitingForReturn && !tappingConfirmedReturn) {
             publish("Toque bloqueado pelo modo de segurança da batalha.")
             return
         }
