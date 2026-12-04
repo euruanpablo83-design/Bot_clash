@@ -2,8 +2,12 @@ package com.clashfarm
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityService.ScreenshotResult
+import android.accessibilityservice.GestureDescription
 import android.graphics.Bitmap
+import android.graphics.Path
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
@@ -16,7 +20,16 @@ import java.util.concurrent.atomic.AtomicBoolean
 class GameAccessibilityService : AccessibilityService() {
     private val recognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
     private val scanInProgress = AtomicBoolean(false)
+    private val handler = Handler(Looper.getMainLooper())
     private var lastScanAt = 0L
+    private var screenWidth = 0
+    private var screenHeight = 0
+
+    private val repeatScan = object : Runnable {
+        override fun run() {
+            if (monitoring && gameIsOpen && !scanInProgress.get()) captureAndReadScreen()
+        }
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -24,15 +37,21 @@ class GameAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (!monitoring || event == null || event.packageName?.toString() != GAME_PACKAGE) return
+        if (event == null || event.packageName?.toString() != GAME_PACKAGE) return
         gameIsOpen = true
+        if (!monitoring) return
         val now = System.currentTimeMillis()
         if (now - lastScanAt < SCAN_INTERVAL_MS || !scanInProgress.compareAndSet(false, true)) return
         lastScanAt = now
-        captureAndReadScreen()
+        captureAndReadScreen(alreadyLocked = true)
     }
 
-    private fun captureAndReadScreen() {
+    private fun captureAndReadScreen(alreadyLocked: Boolean = false) {
+        if (!monitoring) {
+            scanInProgress.set(false)
+            return
+        }
+        if (!alreadyLocked && !scanInProgress.compareAndSet(false, true)) return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             scanInProgress.set(false)
             publish("Android 11 ou superior é necessário.")
@@ -50,26 +69,34 @@ class GameAccessibilityService : AccessibilityService() {
                     buffer.close()
                     val captured = bitmap
                     if (captured == null) {
-                        scanInProgress.set(false)
-                        publish("Não foi possível converter a captura.")
+                        finishScan("Não foi possível converter a captura.")
                         return
                     }
+                    screenWidth = captured.width
+                    screenHeight = captured.height
 
                     recognizer.process(InputImage.fromBitmap(captured, 0))
                         .addOnSuccessListener { visionText ->
                             val loot = readLootFromTopLeft(visionText, captured.width, captured.height)
                             if (loot == null) {
-                                publish("Jogo aberto; não localizei os 2 valores de saque no canto superior esquerdo. Deixe a tela de adversário aberta.")
+                                publish("Buscando vila: não consegui validar os valores de saque. Tentarei novamente sem tocar em Próxima.")
+                                scheduleNextScan()
                             } else {
                                 val goldOk = loot.gold >= minimumGold
                                 val elixirOk = loot.elixir >= minimumElixir
-                                val decision = if (goldOk && elixirOk) "VILA APROVADA" else "PULAR VILA"
-                                publish("$decision • Ouro: ${loot.gold} • Elixir: ${loot.elixir} • Exigido: ${minimumGold}/${minimumElixir}")
-                                Log.i(TAG, "Saque lido: ouro=${loot.gold}, elixir=${loot.elixir}, texto=${visionText.text}")
+                                if (goldOk && elixirOk) {
+                                    monitoring = false
+                                    handler.removeCallbacks(repeatScan)
+                                    publish("VILA ENCONTRADA! Ouro: ${loot.gold} • Elixir: ${loot.elixir}. Busca parada.")
+                                } else {
+                                    publish("Vila abaixo dos mínimos • Ouro: ${loot.gold} • Elixir: ${loot.elixir}. Tocando em Próxima…")
+                                    tapNextVillage()
+                                }
                             }
                         }
                         .addOnFailureListener { error ->
-                            publish("Falha no OCR: ${error.localizedMessage}")
+                            publish("Falha no OCR: ${error.localizedMessage}. Tentarei novamente.")
+                            scheduleNextScan()
                             Log.e(TAG, "Erro no OCR", error)
                         }
                         .addOnCompleteListener {
@@ -78,43 +105,76 @@ class GameAccessibilityService : AccessibilityService() {
                         }
                 } catch (error: Exception) {
                     bitmap?.recycle()
-                    scanInProgress.set(false)
-                    publish("Erro ao processar captura: ${error.localizedMessage}")
+                    finishScan("Erro ao processar captura: ${error.localizedMessage}")
+                    scheduleNextScan()
                     Log.e(TAG, "Falha na captura", error)
                 }
             }
 
             override fun onFailure(errorCode: Int) {
-                scanInProgress.set(false)
-                publish("Captura de tela indisponível (código $errorCode).")
-                Log.w(TAG, "Screenshot falhou: $errorCode")
+                finishScan("Captura de tela indisponível (código $errorCode).")
+                scheduleNextScan()
             }
         })
     }
 
-    /**
-     * Na tela de adversário, "Saque disponível" e os três valores ficam
-     * no canto superior esquerdo. Usa somente linhas nessa região e
-     * interpreta a ordem visual: ouro, elixir e elixir negro.
-     */
     private fun readLootFromTopLeft(text: Text, width: Int, height: Int): Loot? {
-        val candidates = text.textBlocks
-            .flatMap { it.lines }
-            .mapNotNull { line ->
-                val box = line.boundingBox ?: return@mapNotNull null
-                val centerX = box.centerX().toFloat() / width
-                val centerY = box.centerY().toFloat() / height
-                if (centerX > 0.27f || centerY < 0.09f || centerY > 0.34f) return@mapNotNull null
-                val digits = line.text.filter { it.isDigit() }
-                val value = digits.toLongOrNull() ?: return@mapNotNull null
-                if (value < 1000L) return@mapNotNull null
-                Pair(box.centerY(), value)
-            }
-            .sortedBy { it.first }
-            .map { it.second }
+        val hasLootLabel = text.textBlocks.any { block ->
+            block.lines.any { it.text.lowercase().contains("saque") || it.text.lowercase().contains("dispon") }
+        }
+        if (!hasLootLabel) return null
 
-        if (candidates.size < 2) return null
-        return Loot(candidates[0], candidates[1])
+        val values = text.textBlocks.flatMap { it.lines }.mapNotNull { line ->
+            val box = line.boundingBox ?: return@mapNotNull null
+            val x = box.centerX().toFloat() / width
+            val y = box.centerY().toFloat() / height
+            if (x > 0.24f || y !in 0.12f..0.31f) return@mapNotNull null
+            val digits = line.text.filter { it.isDigit() }
+            val value = digits.toLongOrNull() ?: return@mapNotNull null
+            if (value !in 10000L..10000000L) return@mapNotNull null
+            Pair(box.centerY(), value)
+        }.sortedBy { it.first }.map { it.second }
+
+        if (values.size < 2) return null
+        return Loot(values[0], values[1])
+    }
+
+    private fun tapNextVillage() {
+        if (!monitoring || screenWidth <= 0 || screenHeight <= 0) {
+            scheduleNextScan()
+            return
+        }
+        val x = screenWidth * NEXT_BUTTON_X
+        val y = screenHeight * NEXT_BUTTON_Y
+        val path = Path().apply { moveTo(x, y) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 90))
+            .build()
+        val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                publish("Próxima vila solicitada. Aguardando carregar a nova vila…")
+                handler.postDelayed(repeatScan, NEXT_LOAD_DELAY_MS)
+            }
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                publish("Não consegui tocar em Próxima. Verifique a permissão de gestos e a tela do jogo.")
+                scheduleNextScan()
+            }
+        }, null)
+        if (!accepted) {
+            publish("O Android recusou o toque em Próxima. Verifique a Acessibilidade.")
+            scheduleNextScan()
+        }
+    }
+
+    private fun scheduleNextScan() {
+        if (monitoring) handler.removeCallbacks(repeatScan).also {
+            handler.postDelayed(repeatScan, RETRY_DELAY_MS)
+        }
+    }
+
+    private fun finishScan(message: String) {
+        publish(message)
+        scanInProgress.set(false)
     }
 
     private fun publish(message: String) {
@@ -124,10 +184,12 @@ class GameAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {
         monitoring = false
-        Log.i(TAG, "Acessibilidade interrompida")
+        handler.removeCallbacks(repeatScan)
+        scanInProgress.set(false)
     }
 
     override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
         recognizer.close()
         super.onDestroy()
     }
@@ -138,6 +200,11 @@ class GameAccessibilityService : AccessibilityService() {
         const val GAME_PACKAGE = "com.supercell.clashofclans"
         private const val TAG = "ClashFarm"
         private const val SCAN_INTERVAL_MS = 2500L
+        private const val RETRY_DELAY_MS = 2500L
+        private const val NEXT_LOAD_DELAY_MS = 3500L
+        // Relative to the landscape game screenshot: center of the orange "Próxima" button.
+        private const val NEXT_BUTTON_X = 0.89f
+        private const val NEXT_BUTTON_Y = 0.72f
 
         @Volatile var monitoring = false
         @Volatile var gameIsOpen = false
