@@ -26,7 +26,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
 
         val title = TextView(this).apply {
-            text = "ClashFarm 0.7.0"
+            text = "ClashFarm 0.8.0"
             textSize = 28f
             gravity = Gravity.CENTER
         }
@@ -62,8 +62,9 @@ class MainActivity : Activity() {
                 GameAccessibilityService.minimumGold = goldInput.text.toString().toLongOrNull() ?: 500000L
                 GameAccessibilityService.minimumElixir = elixirInput.text.toString().toLongOrNull() ?: 500000L
                 GameAccessibilityService.waitingForReturn = false
+                GameAccessibilityService.navigatingToSearch = true
                 GameAccessibilityService.monitoring = true
-                GameAccessibilityService.latestStatus = "Leitura ativada. Abra a busca de adversários."
+                GameAccessibilityService.latestStatus = "Automação ativada. Deixe o jogo na vila inicial."
             }
         }
         val stop = Button(this).apply {
@@ -71,11 +72,12 @@ class MainActivity : Activity() {
             setOnClickListener {
                 GameAccessibilityService.monitoring = false
                 GameAccessibilityService.waitingForReturn = false
-                GameAccessibilityService.latestStatus = "Leitura parada."
+                GameAccessibilityService.navigatingToSearch = false
+                GameAccessibilityService.latestStatus = "Automação parada."
             }
         }
         val info = TextView(this).apply {
-            text = "A versão 0.7.0 é uma versão de teste do fluxo de busca e retorno. Procura vilas pelos mínimos de ouro e elixir e reconhece a etapa adicional de confirmação Atacar ao retomar a busca. O reconhecimento da tela de batalha está em preparação. A soltura automática de Super Servos, heróis e máquina de cerco permanece bloqueada até a calibração dos ícones e posições, para evitar toques incorretos."
+            text = "A versão 0.8.0 testa a navegação automática Batalha → Procurar partida → Atacar, a leitura dos recursos e o toque em Voltar ao fim da batalha. Deixe o jogo na vila inicial ao iniciar. A soltura automática de Super Servos, heróis e máquina de cerco ainda não está implementada; quando encontrar uma vila válida, faça o ataque manualmente."
             textSize = 13f
             gravity = Gravity.CENTER
         }
