@@ -231,36 +231,10 @@ class GameAccessibilityService : AccessibilityService() {
 
     private fun handleReturnScreen(text: Text) {
         if (!monitoring || !waitingForReturn) return
-        val candidates = textCandidates(text)
-        val w = screenWidth.toFloat().coerceAtLeast(1f)
-        val h = screenHeight.toFloat().coerceAtLeast(1f)
-        if (resumeStep == 0) {
-            val back = candidates.firstOrNull {
-                it.first == "VOLTAR" &&
-                    it.second > w * 0.50f && it.third > h * 0.65f
-            }
-            if (back != null) {
-                publish("Fim da batalha reconhecido. Tocando em Voltar…")
-                tapAt(back.second, back.third) {
-                    resumeStep = 1
-                    scheduleNextScan()
-                }
-            } else {
-                publish("Ataque em andamento ou resultado ainda não apareceu. Ignorando Encerrar; aguardando VOLTAR no canto inferior direito…")
-            }
-        } else {
-            val homeMarker = candidates.any {
-                it.first == "LOJA" || it.first.contains("MELHORIAS") ||
-                    it.first.contains("CONSTRUTORES") || it.first == "BATALHA"
-            }
-            if (homeMarker) {
-                waitingForReturn = false
-                navigatingToSearch = true
-                resumeStep = 0
-                publish("Vila inicial reconhecida. Reiniciando o ciclo Batalha → Procurar partida → Atacar…")
-                handleSearchNavigation(text)
-            } else publish("Aguardando retornar completamente à vila inicial…")
-        }
+        // Modo de segurança: depois de encontrar uma vila, nenhuma ação de toque
+        // é permitida durante a batalha. O OCR não pode confundir VOLTAR com
+        // ENCERRAR BATALHA e provocar um toque perigoso.
+        publish("VILA ENCONTRADA. Modo seguro: não vou tocar em ENCERRAR nem em VOLTAR. Faça o ataque e retorne manualmente à vila inicial.")
     }
 
     private fun parseLootRegion(text: Text, width: Int, height: Int): Loot? {
@@ -294,6 +268,11 @@ class GameAccessibilityService : AccessibilityService() {
 
     private fun tapAt(x: Float, y: Float, onCompleted: () -> Unit) {
         if (!monitoring) return
+        // Bloqueio absoluto de gestos após encontrar uma vila válida.
+        if (waitingForReturn) {
+            publish("Toque bloqueado pelo modo de segurança da batalha.")
+            return
+        }
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, 100))
