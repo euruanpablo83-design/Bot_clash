@@ -26,7 +26,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
 
         val title = TextView(this).apply {
-            text = "ClashFarm 0.3.0"
+            text = "ClashFarm 0.4.0"
             textSize = 28f
             gravity = Gravity.CENTER
         }
@@ -57,7 +57,7 @@ class MainActivity : Activity() {
             setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         }
         val start = Button(this).apply {
-            text = "Iniciar leitura de vilas"
+            text = "Iniciar busca automática"
             setOnClickListener {
                 GameAccessibilityService.minimumGold = goldInput.text.toString().toLongOrNull() ?: 500000L
                 GameAccessibilityService.minimumElixir = elixirInput.text.toString().toLongOrNull() ?: 500000L
@@ -73,7 +73,7 @@ class MainActivity : Activity() {
             }
         }
         val info = TextView(this).apply {
-            text = "A versão 0.3.0 lê os valores de saque no canto superior esquerdo. Os dois recursos precisam atingir seus mínimos para aprovar a vila. A decisão é apenas exibida: não pula vilas nem inicia ataques automaticamente."
+            text = "A versão 0.4.0 procura vilas automaticamente. Se ouro OU elixir estiver abaixo do mínimo, toca em Próxima. Quando os dois atingirem os mínimos, para e avisa. Não inicia ataques automaticamente."
             textSize = 13f
             gravity = Gravity.CENTER
         }
