@@ -14,19 +14,19 @@ import android.widget.TextView
 
 class MainActivity : Activity() {
     private val uiHandler = Handler(Looper.getMainLooper())
+    private var statusView: TextView? = null
     private val statusUpdater = object : Runnable {
         override fun run() {
             statusView?.text = "Status: ${GameAccessibilityService.latestStatus}"
             uiHandler.postDelayed(this, 1000)
         }
     }
-    private var statusView: TextView? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         val title = TextView(this).apply {
-            text = "ClashFarm 0.2.0"
+            text = "ClashFarm 0.3.0"
             textSize = 28f
             gravity = Gravity.CENTER
         }
@@ -41,40 +41,39 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
         }
         statusView = status
+
         val goldInput = EditText(this).apply {
             hint = "Ouro mínimo (ex.: 500000)"
             inputType = 2
-            setText("500000")
+            setText(GameAccessibilityService.minimumGold.toString())
         }
         val elixirInput = EditText(this).apply {
             hint = "Elixir mínimo (ex.: 500000)"
             inputType = 2
-            setText("500000")
+            setText(GameAccessibilityService.minimumElixir.toString())
         }
         val accessibility = Button(this).apply {
             text = "Abrir configurações de Acessibilidade"
-            setOnClickListener {
-                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            }
+            setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         }
         val start = Button(this).apply {
-            text = "Iniciar busca de vilas"
+            text = "Iniciar leitura de vilas"
             setOnClickListener {
                 GameAccessibilityService.minimumGold = goldInput.text.toString().toLongOrNull() ?: 500000L
                 GameAccessibilityService.minimumElixir = elixirInput.text.toString().toLongOrNull() ?: 500000L
                 GameAccessibilityService.monitoring = true
-                status.text = "Busca ativada. Abra o Clash of Clans e entre na busca de adversários."
+                GameAccessibilityService.latestStatus = "Leitura ativada. Abra a busca de adversários."
             }
         }
         val stop = Button(this).apply {
             text = "Parar"
             setOnClickListener {
                 GameAccessibilityService.monitoring = false
-                status.text = "Busca parada."
+                GameAccessibilityService.latestStatus = "Leitura parada."
             }
         }
         val info = TextView(this).apply {
-            text = "Esta versão detecta o jogo e faz leitura OCR da tela para registrar números encontrados. A identificação confiável de ouro/elixir e o botão Pular precisam ser validados na tela real do seu S24. Ataque e posicionamento de tropas ainda não estão ativados nesta versão."
+            text = "A versão 0.3.0 lê os valores de saque no canto superior esquerdo. Os dois recursos precisam atingir seus mínimos para aprovar a vila. A decisão é apenas exibida: não pula vilas nem inicia ataques automaticamente."
             textSize = 13f
             gravity = Gravity.CENTER
         }
