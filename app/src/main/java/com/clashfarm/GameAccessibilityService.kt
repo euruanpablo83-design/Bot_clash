@@ -27,6 +27,7 @@ class GameAccessibilityService : AccessibilityService() {
     // 0 = aguardando vila inicial; 1 = aguardando menu Multijogador;
     // 2 = aguardando botão Encontrar partida; 3 = aguardando carregar a busca.
     private var resumeStep = 0
+    private var navigatingToSearch = false
 
     private val repeatScan = object : Runnable {
         override fun run() {
@@ -84,11 +85,12 @@ class GameAccessibilityService : AccessibilityService() {
                         return
                     }
 
-                    if (waitingForReturn) {
+                    if (waitingForReturn || navigatingToSearch) {
                         recognizer.process(InputImage.fromBitmap(source, 0))
                             .addOnSuccessListener { visionText ->
-                                handleReturnScreen(visionText)
-                                Log.i(TAG, "OCR retorno: ${visionText.text}")
+                                if (navigatingToSearch) handleSearchNavigation(visionText)
+                                else handleReturnScreen(visionText)
+                                Log.i(TAG, "OCR navegação: ${visionText.text}")
                             }
                             .addOnFailureListener { error ->
                                 publish("Aguardando a vila inicial. Não reconheci a tela; não vou tocar em nada.")
@@ -127,7 +129,7 @@ class GameAccessibilityService : AccessibilityService() {
                                 if (goldOk && elixirOk) {
                                     waitingForReturn = true
                                     resumeStep = 0
-                                    publish("VILA ENCONTRADA! Ouro: ${loot.gold} • Elixir: ${loot.elixir}. Ataque manual; depois volte à vila inicial que retomarei a busca.")
+                                    publish("VILA ENCONTRADA! Ouro: ${loot.gold} • Elixir: ${loot.elixir}. Soltura automática de tropas ainda não está ativa; faça o ataque e aguarde o botão Voltar.")
                                     scheduleNextScan()
                                 } else {
                                     publish("Vila abaixo dos mínimos • Ouro: ${loot.gold} • Elixir: ${loot.elixir}. Próxima vila…")
@@ -162,88 +164,102 @@ class GameAccessibilityService : AccessibilityService() {
         })
     }
 
-    private fun handleReturnScreen(text: Text) {
-        if (!monitoring || !waitingForReturn) return
-        val lines = text.textBlocks.flatMap { it.lines }
-        fun normalized(value: String): String =
-            Normalizer.normalize(value.uppercase(), Normalizer.Form.NFD)
-                .replace(Regex("\\p{Mn}+"), "")
-                .replace(Regex("[^A-Z0-9 ]"), " ")
-                .replace(Regex("\\s+"), " ")
-                .trim()
+    private fun normalizedText(value: String): String =
+        Normalizer.normalize(value.uppercase(), Normalizer.Form.NFD)
+            .replace(Regex("\\p{Mn}+"), "")
+            .replace(Regex("[^A-Z0-9 ]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
 
-        val candidates = lines.mapNotNull { line ->
-            val box = line.boundingBox ?: return@mapNotNull null
-            Triple(normalized(line.text), box.centerX().toFloat(), box.centerY().toFloat())
-        }
+    private fun textCandidates(text: Text) = text.textBlocks.flatMap { it.lines }.mapNotNull { line ->
+        val box = line.boundingBox ?: return@mapNotNull null
+        Triple(normalizedText(line.text), box.centerX().toFloat(), box.centerY().toFloat())
+    }
 
+    private fun handleSearchNavigation(text: Text) {
+        if (!monitoring || !navigatingToSearch) return
+        val candidates = textCandidates(text)
+        val w = screenWidth.toFloat().coerceAtLeast(1f)
+        val h = screenHeight.toFloat().coerceAtLeast(1f)
         when (resumeStep) {
             0 -> {
-                val attack = candidates.firstOrNull { it.first == "ATACAR" }
-                val homeMarker = candidates.any {
-                    it.first == "LOJA" || it.first == "CLA" || it.first.contains("MELHORIAS") ||
-                        it.first.contains("CONSTRUTORES")
+                val battle = candidates.firstOrNull {
+                    (it.first == "BATALHA" || it.first == "ATACAR") &&
+                        it.second < w * 0.40f && it.third > h * 0.55f
                 }
-                if (attack != null && homeMarker) {
-                    publish("Vila inicial reconhecida. Abrindo o menu de ataque…")
-                    tapAt(attack.second, attack.third) {
+                if (battle != null) {
+                    publish("Vila inicial reconhecida. Tocando em Batalha…")
+                    tapAt(battle.second, battle.third) {
                         resumeStep = 1
                         scheduleNextScan()
                     }
-                } else {
-                    publish("Ataque concluído? Volte à tela da vila inicial. A busca está pausada.")
-                }
+                } else publish("Aguardando o botão Batalha no canto inferior esquerdo…")
             }
             1 -> {
-                val multiplayer = candidates.firstOrNull {
-                    it.first.contains("MULTIJOGADOR") || it.first.contains("MULTIPLAYER")
+                val find = candidates.firstOrNull {
+                    (it.first.contains("PROCURAR") || it.first.contains("ENCONTRAR") ||
+                        it.first.contains("BUSCAR")) && it.first.contains("PARTIDA") &&
+                        it.second < w * 0.60f && it.third > h * 0.45f
                 }
-                if (multiplayer != null) {
-                    publish("Menu de ataque reconhecido. Abrindo Multijogador…")
-                    tapAt(multiplayer.second, multiplayer.third) {
+                if (find != null) {
+                    publish("Botão Procurar partida reconhecido. Tocando…")
+                    tapAt(find.second, find.third) {
                         resumeStep = 2
                         scheduleNextScan()
                     }
-                } else {
-                    publish("Aguardando o menu de ataque do Clash of Clans…")
-                }
+                } else publish("Aguardando Procurar partida no canto inferior esquerdo…")
             }
             2 -> {
-                val findMatch = candidates.firstOrNull {
-                    (it.first.contains("ENCONTRAR") || it.first.contains("PROCURAR") || it.first.contains("BUSCAR")) &&
-                        it.first.contains("PARTIDA")
+                val attack = candidates.firstOrNull {
+                    it.first == "ATACAR" && it.second > w * 0.50f && it.third > h * 0.50f
                 }
-                if (findMatch != null) {
-                    publish("Busca reconhecida. Aguardando a próxima tela…")
-                    tapAt(findMatch.second, findMatch.third) {
-                        resumeStep = 3
-                        scheduleNextScan()
-                    }
-                } else {
-                    publish("Aguardando o botão Encontrar/Buscar partida…")
-                }
-            }
-            3 -> {
-                // Em algumas telas do fluxo multiplayer há uma confirmação adicional "Atacar".
-                val attack = candidates.firstOrNull { it.first == "ATACAR" }
                 if (attack != null) {
-                    publish("Confirmação Atacar reconhecida. Abrindo a busca…")
+                    publish("Botão Atacar reconhecido. Iniciando busca de vilas…")
                     tapAt(attack.second, attack.third) {
-                        resumeStep = 4
+                        resumeStep = 0
                         handler.postDelayed({
-                            if (monitoring && waitingForReturn) {
-                                waitingForReturn = false
-                                resumeStep = 0
-                                publish("Busca retomada automaticamente.")
+                            if (monitoring && navigatingToSearch) {
+                                navigatingToSearch = false
+                                publish("Busca iniciada. Analisando ouro e elixir…")
                                 scheduleNextScan()
                             }
                         }, SEARCH_LOAD_DELAY_MS)
                     }
-                } else {
-                    publish("Aguardando a confirmação Atacar na tela do Multijogador…")
-                }
+                } else publish("Aguardando Atacar no canto inferior direito…")
             }
-            else -> publish("Preparando a retomada da busca…")
+        }
+    }
+
+    private fun handleReturnScreen(text: Text) {
+        if (!monitoring || !waitingForReturn) return
+        val candidates = textCandidates(text)
+        val w = screenWidth.toFloat().coerceAtLeast(1f)
+        val h = screenHeight.toFloat().coerceAtLeast(1f)
+        if (resumeStep == 0) {
+            val back = candidates.firstOrNull {
+                (it.first == "VOLTAR" || it.first == "OK") && it.third > h * 0.50f
+            }
+            if (back != null) {
+                publish("Fim da batalha reconhecido. Tocando em Voltar…")
+                tapAt(back.second, back.third) {
+                    resumeStep = 1
+                    scheduleNextScan()
+                }
+            } else {
+                publish("Ataque em andamento ou resultado ainda não apareceu. Aguardando o botão Voltar…")
+            }
+        } else {
+            val homeMarker = candidates.any {
+                it.first == "LOJA" || it.first.contains("MELHORIAS") ||
+                    it.first.contains("CONSTRUTORES") || it.first == "BATALHA"
+            }
+            if (homeMarker) {
+                waitingForReturn = false
+                navigatingToSearch = true
+                resumeStep = 0
+                publish("Vila inicial reconhecida. Reiniciando o ciclo Batalha → Procurar partida → Atacar…")
+                handleSearchNavigation(text)
+            } else publish("Aguardando retornar completamente à vila inicial…")
         }
     }
 
@@ -316,6 +332,7 @@ class GameAccessibilityService : AccessibilityService() {
     override fun onInterrupt() {
         monitoring = false
         waitingForReturn = false
+        navigatingToSearch = false
         handler.removeCallbacksAndMessages(null)
         scanInProgress.set(false)
     }
