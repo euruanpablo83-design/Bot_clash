@@ -21,7 +21,6 @@ class GameAccessibilityService : AccessibilityService() {
     private val recognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
     private val scanInProgress = AtomicBoolean(false)
     private val handler = Handler(Looper.getMainLooper())
-    private var lastScanAt = 0L
     private var screenWidth = 0
     private var screenHeight = 0
 
@@ -33,16 +32,13 @@ class GameAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        Log.i(TAG, "Serviço conectado")
+        publish("Acessibilidade conectada. Abra o Clash of Clans.")
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null || event.packageName?.toString() != GAME_PACKAGE) return
         gameIsOpen = true
-        if (!monitoring) return
-        val now = System.currentTimeMillis()
-        if (now - lastScanAt < SCAN_INTERVAL_MS || !scanInProgress.compareAndSet(false, true)) return
-        lastScanAt = now
+        if (!monitoring || !scanInProgress.compareAndSet(false, true)) return
         captureAndReadScreen(alreadyLocked = true)
     }
 
@@ -53,33 +49,51 @@ class GameAccessibilityService : AccessibilityService() {
         }
         if (!alreadyLocked && !scanInProgress.compareAndSet(false, true)) return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-            scanInProgress.set(false)
-            publish("Android 11 ou superior é necessário.")
+            finishScan("Android 11 ou superior é necessário.")
             return
         }
 
         takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
             override fun onSuccess(screenshot: ScreenshotResult) {
-                var bitmap: Bitmap? = null
+                var fullBitmap: Bitmap? = null
+                var cropBitmap: Bitmap? = null
                 try {
                     val buffer = screenshot.hardwareBuffer
-                    val wrapped = Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace)
-                    bitmap = wrapped?.copy(Bitmap.Config.ARGB_8888, false)
-                    wrapped?.recycle()
+                    val hardwareBitmap = Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace)
+                    fullBitmap = hardwareBitmap?.copy(Bitmap.Config.ARGB_8888, false)
+                    hardwareBitmap?.recycle()
                     buffer.close()
-                    val captured = bitmap
-                    if (captured == null) {
-                        finishScan("Não foi possível converter a captura.")
+
+                    val source = fullBitmap
+                    if (source == null) {
+                        finishScan("Captura recebida, mas não foi possível convertê-la em imagem.")
                         return
                     }
-                    screenWidth = captured.width
-                    screenHeight = captured.height
+                    screenWidth = source.width
+                    screenHeight = source.height
 
-                    recognizer.process(InputImage.fromBitmap(captured, 0))
+                    if (source.width <= source.height) {
+                        finishScan("A captura veio em formato retrato. Deixe o Clash of Clans aberto na tela de busca em paisagem.")
+                        scheduleNextScan()
+                        return
+                    }
+
+                    // O quadro de saque fica no canto superior esquerdo da tela de batalha.
+                    val left = (source.width * ROI_LEFT).toInt().coerceIn(0, source.width - 1)
+                    val top = (source.height * ROI_TOP).toInt().coerceIn(0, source.height - 1)
+                    val right = (source.width * ROI_RIGHT).toInt().coerceIn(left + 1, source.width)
+                    val bottom = (source.height * ROI_BOTTOM).toInt().coerceIn(top + 1, source.height)
+                    cropBitmap = Bitmap.createBitmap(source, left, top, right - left, bottom - top)
+                    val crop = cropBitmap ?: run {
+                        finishScan("Não consegui recortar a área de saque.")
+                        return
+                    }
+
+                    recognizer.process(InputImage.fromBitmap(crop, 0))
                         .addOnSuccessListener { visionText ->
-                            val loot = readLootFromTopLeft(visionText, captured.width, captured.height)
+                            val loot = parseLootRegion(visionText, crop.width, crop.height)
                             if (loot == null) {
-                                publish("Buscando vila: não consegui validar os valores de saque. Tentarei novamente sem tocar em Próxima.")
+                                publish("Não consegui confirmar ouro e elixir na área de saque. Não vou pular esta vila; tentando ler novamente.")
                                 scheduleNextScan()
                             } else {
                                 val goldOk = loot.gold >= minimumGold
@@ -89,54 +103,55 @@ class GameAccessibilityService : AccessibilityService() {
                                     handler.removeCallbacks(repeatScan)
                                     publish("VILA ENCONTRADA! Ouro: ${loot.gold} • Elixir: ${loot.elixir}. Busca parada.")
                                 } else {
-                                    publish("Vila abaixo dos mínimos • Ouro: ${loot.gold} • Elixir: ${loot.elixir}. Tocando em Próxima…")
+                                    publish("Vila abaixo dos mínimos • Ouro: ${loot.gold} • Elixir: ${loot.elixir}. Próxima vila…")
                                     tapNextVillage()
                                 }
                             }
+                            Log.i(TAG, "OCR região saque: ${visionText.text}")
                         }
                         .addOnFailureListener { error ->
-                            publish("Falha no OCR: ${error.localizedMessage}. Tentarei novamente.")
+                            publish("Erro no reconhecimento: ${error.localizedMessage}. Não vou pular esta vila.")
                             scheduleNextScan()
-                            Log.e(TAG, "Erro no OCR", error)
+                            Log.e(TAG, "OCR falhou", error)
                         }
                         .addOnCompleteListener {
-                            captured.recycle()
+                            crop.recycle()
+                            source.recycle()
                             scanInProgress.set(false)
                         }
                 } catch (error: Exception) {
-                    bitmap?.recycle()
-                    finishScan("Erro ao processar captura: ${error.localizedMessage}")
+                    cropBitmap?.recycle()
+                    fullBitmap?.recycle()
+                    finishScan("Erro ao analisar a captura: ${error.localizedMessage}")
                     scheduleNextScan()
-                    Log.e(TAG, "Falha na captura", error)
+                    Log.e(TAG, "Falha na captura/OCR", error)
                 }
             }
 
             override fun onFailure(errorCode: Int) {
-                finishScan("Captura de tela indisponível (código $errorCode).")
+                finishScan("Não foi possível capturar a tela (código $errorCode).")
                 scheduleNextScan()
             }
         })
     }
 
-    private fun readLootFromTopLeft(text: Text, width: Int, height: Int): Loot? {
-        val hasLootLabel = text.textBlocks.any { block ->
-            block.lines.any { it.text.lowercase().contains("saque") || it.text.lowercase().contains("dispon") }
-        }
-        if (!hasLootLabel) return null
-
-        val values = text.textBlocks.flatMap { it.lines }.mapNotNull { line ->
+    private fun parseLootRegion(text: Text, width: Int, height: Int): Loot? {
+        val lines = text.textBlocks.flatMap { it.lines }
+        val normalized = lines.mapNotNull { line ->
             val box = line.boundingBox ?: return@mapNotNull null
-            val x = box.centerX().toFloat() / width
-            val y = box.centerY().toFloat() / height
-            if (x > 0.24f || y !in 0.12f..0.31f) return@mapNotNull null
+            val centerY = box.centerY().toFloat() / height
             val digits = line.text.filter { it.isDigit() }
             val value = digits.toLongOrNull() ?: return@mapNotNull null
-            if (value !in 10000L..10000000L) return@mapNotNull null
-            Pair(box.centerY(), value)
-        }.sortedBy { it.first }.map { it.second }
+            if (centerY !in 0.12f..0.90f || value !in MIN_LOOT..MAX_LOOT) return@mapNotNull null
+            Pair(centerY, value)
+        }.sortedBy { it.first }
 
-        if (values.size < 2) return null
-        return Loot(values[0], values[1])
+        // Precisamos de dois valores independentes, em linhas diferentes, na ordem ouro/elixir.
+        if (normalized.size < 2) return null
+        val first = normalized[0]
+        val second = normalized[1]
+        if (second.first - first.first < MIN_LINE_GAP) return null
+        return Loot(first.second, second.second)
     }
 
     private fun tapNextVillage() {
@@ -144,32 +159,33 @@ class GameAccessibilityService : AccessibilityService() {
             scheduleNextScan()
             return
         }
-        val x = screenWidth * NEXT_BUTTON_X
-        val y = screenHeight * NEXT_BUTTON_Y
-        val path = Path().apply { moveTo(x, y) }
+        val path = Path().apply {
+            moveTo(screenWidth * NEXT_BUTTON_X, screenHeight * NEXT_BUTTON_Y)
+        }
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, 90))
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 100))
             .build()
+
         val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
-                publish("Próxima vila solicitada. Aguardando carregar a nova vila…")
+                publish("Próxima vila solicitada. Aguardando carregar…")
                 handler.postDelayed(repeatScan, NEXT_LOAD_DELAY_MS)
             }
             override fun onCancelled(gestureDescription: GestureDescription?) {
-                publish("Não consegui tocar em Próxima. Verifique a permissão de gestos e a tela do jogo.")
+                publish("Toque em Próxima cancelado pelo Android. Verifique a tela e a Acessibilidade.")
                 scheduleNextScan()
             }
         }, null)
         if (!accepted) {
-            publish("O Android recusou o toque em Próxima. Verifique a Acessibilidade.")
+            publish("Android não aceitou o toque. Nenhuma vila foi pulada.")
             scheduleNextScan()
         }
     }
 
     private fun scheduleNextScan() {
-        if (monitoring) handler.removeCallbacks(repeatScan).also {
-            handler.postDelayed(repeatScan, RETRY_DELAY_MS)
-        }
+        if (!monitoring) return
+        handler.removeCallbacks(repeatScan)
+        handler.postDelayed(repeatScan, RETRY_DELAY_MS)
     }
 
     private fun finishScan(message: String) {
@@ -184,7 +200,7 @@ class GameAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {
         monitoring = false
-        handler.removeCallbacks(repeatScan)
+        handler.removeCallbacksAndMessages(null)
         scanInProgress.set(false)
     }
 
@@ -199,10 +215,15 @@ class GameAccessibilityService : AccessibilityService() {
     companion object {
         const val GAME_PACKAGE = "com.supercell.clashofclans"
         private const val TAG = "ClashFarm"
-        private const val SCAN_INTERVAL_MS = 2500L
-        private const val RETRY_DELAY_MS = 2500L
+        private const val RETRY_DELAY_MS = 2200L
         private const val NEXT_LOAD_DELAY_MS = 3500L
-        // Relative to the landscape game screenshot: center of the orange "Próxima" button.
+        private const val MIN_LOOT = 10000L
+        private const val MAX_LOOT = 10000000L
+        private const val MIN_LINE_GAP = 0.08f
+        private const val ROI_LEFT = 0.025f
+        private const val ROI_TOP = 0.075f
+        private const val ROI_RIGHT = 0.255f
+        private const val ROI_BOTTOM = 0.34f
         private const val NEXT_BUTTON_X = 0.89f
         private const val NEXT_BUTTON_Y = 0.72f
 
