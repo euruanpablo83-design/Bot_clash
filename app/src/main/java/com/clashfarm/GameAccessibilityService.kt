@@ -183,8 +183,8 @@ class GameAccessibilityService : AccessibilityService() {
         when (resumeStep) {
             0 -> {
                 val battle = candidates.firstOrNull {
-                    (it.first == "BATALHA" || it.first == "ATACAR") &&
-                        it.second < w * 0.40f && it.third > h * 0.55f
+                    it.first == "BATALHA" &&
+                        it.second < w * 0.32f && it.third > h * 0.72f
                 }
                 if (battle != null) {
                     publish("Vila inicial reconhecida. Tocando em Batalha…")
@@ -236,7 +236,8 @@ class GameAccessibilityService : AccessibilityService() {
         val h = screenHeight.toFloat().coerceAtLeast(1f)
         if (resumeStep == 0) {
             val back = candidates.firstOrNull {
-                (it.first == "VOLTAR" || it.first == "OK") && it.third > h * 0.50f
+                it.first == "VOLTAR" &&
+                    it.second > w * 0.50f && it.third > h * 0.65f
             }
             if (back != null) {
                 publish("Fim da batalha reconhecido. Tocando em Voltar…")
@@ -245,7 +246,7 @@ class GameAccessibilityService : AccessibilityService() {
                     scheduleNextScan()
                 }
             } else {
-                publish("Ataque em andamento ou resultado ainda não apareceu. Aguardando o botão Voltar…")
+                publish("Ataque em andamento ou resultado ainda não apareceu. Ignorando Encerrar; aguardando VOLTAR no canto inferior direito…")
             }
         } else {
             val homeMarker = candidates.any {
