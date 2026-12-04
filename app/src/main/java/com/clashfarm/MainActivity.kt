@@ -26,7 +26,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
 
         val title = TextView(this).apply {
-            text = "ClashFarm 0.5.0"
+            text = "ClashFarm 0.6.0"
             textSize = 28f
             gravity = Gravity.CENTER
         }
@@ -61,6 +61,7 @@ class MainActivity : Activity() {
             setOnClickListener {
                 GameAccessibilityService.minimumGold = goldInput.text.toString().toLongOrNull() ?: 500000L
                 GameAccessibilityService.minimumElixir = elixirInput.text.toString().toLongOrNull() ?: 500000L
+                GameAccessibilityService.waitingForReturn = false
                 GameAccessibilityService.monitoring = true
                 GameAccessibilityService.latestStatus = "Leitura ativada. Abra a busca de adversários."
             }
@@ -69,11 +70,12 @@ class MainActivity : Activity() {
             text = "Parar"
             setOnClickListener {
                 GameAccessibilityService.monitoring = false
+                GameAccessibilityService.waitingForReturn = false
                 GameAccessibilityService.latestStatus = "Leitura parada."
             }
         }
         val info = TextView(this).apply {
-            text = "A versão 0.5.0 analisa somente a área 'Saque disponível'. Se não conseguir confirmar os dois valores, não pula a vila. Se ambos atingirem os mínimos, para e avisa. O ataque automático está desativado."
+            text = "A versão 0.6.0 procura vilas pelos mínimos de ouro e elixir. Ao encontrar uma vila boa, aguarda seu ataque manual. Quando reconhecer a vila inicial, tenta abrir Atacar > Multijogador > Encontrar partida e retoma a busca. O posicionamento de tropas e o ataque automático continuam desativados."
             textSize = 13f
             gravity = Gravity.CENTER
         }
