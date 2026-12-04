@@ -26,7 +26,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
 
         val title = TextView(this).apply {
-            text = "ClashFarm 0.4.0"
+            text = "ClashFarm 0.5.0"
             textSize = 28f
             gravity = Gravity.CENTER
         }
@@ -73,7 +73,7 @@ class MainActivity : Activity() {
             }
         }
         val info = TextView(this).apply {
-            text = "A versão 0.4.0 procura vilas automaticamente. Se ouro OU elixir estiver abaixo do mínimo, toca em Próxima. Quando os dois atingirem os mínimos, para e avisa. Não inicia ataques automaticamente."
+            text = "A versão 0.5.0 analisa somente a área 'Saque disponível'. Se não conseguir confirmar os dois valores, não pula a vila. Se ambos atingirem os mínimos, para e avisa. O ataque automático está desativado."
             textSize = 13f
             gravity = Gravity.CENTER
         }
