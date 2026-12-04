@@ -27,7 +27,6 @@ class GameAccessibilityService : AccessibilityService() {
     // 0 = aguardando vila inicial; 1 = aguardando menu Multijogador;
     // 2 = aguardando botão Encontrar partida; 3 = aguardando carregar a busca.
     private var resumeStep = 0
-    private var navigatingToSearch = false
 
     private val repeatScan = object : Runnable {
         override fun run() {
@@ -363,6 +362,7 @@ class GameAccessibilityService : AccessibilityService() {
 
         @Volatile var monitoring = false
         @Volatile var waitingForReturn = false
+        @Volatile var navigatingToSearch = false
         @Volatile var gameIsOpen = false
         @Volatile var minimumGold = 500000L
         @Volatile var minimumElixir = 500000L
