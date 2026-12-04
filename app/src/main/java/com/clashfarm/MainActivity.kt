@@ -26,7 +26,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
 
         val title = TextView(this).apply {
-            text = "ClashFarm 0.6.0"
+            text = "ClashFarm 0.7.0"
             textSize = 28f
             gravity = Gravity.CENTER
         }
@@ -75,7 +75,7 @@ class MainActivity : Activity() {
             }
         }
         val info = TextView(this).apply {
-            text = "A versão 0.6.0 procura vilas pelos mínimos de ouro e elixir. Ao encontrar uma vila boa, aguarda seu ataque manual. Quando reconhecer a vila inicial, tenta abrir Atacar > Multijogador > Encontrar partida e retoma a busca. O posicionamento de tropas e o ataque automático continuam desativados."
+            text = "A versão 0.7.0 é uma versão de teste do fluxo de busca e retorno. Procura vilas pelos mínimos de ouro e elixir e reconhece a etapa adicional de confirmação Atacar ao retomar a busca. O reconhecimento da tela de batalha está em preparação. A soltura automática de Super Servos, heróis e máquina de cerco permanece bloqueada até a calibração dos ícones e posições, para evitar toques incorretos."
             textSize = 13f
             gravity = Gravity.CENTER
         }
