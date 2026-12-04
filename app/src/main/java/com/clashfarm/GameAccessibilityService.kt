@@ -15,6 +15,7 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import java.text.Normalizer
 import java.util.concurrent.atomic.AtomicBoolean
 
 class GameAccessibilityService : AccessibilityService() {
@@ -23,6 +24,9 @@ class GameAccessibilityService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private var screenWidth = 0
     private var screenHeight = 0
+    // 0 = aguardando vila inicial; 1 = aguardando menu Multijogador;
+    // 2 = aguardando botão Encontrar partida; 3 = aguardando carregar a busca.
+    private var resumeStep = 0
 
     private val repeatScan = object : Runnable {
         override fun run() {
@@ -67,18 +71,38 @@ class GameAccessibilityService : AccessibilityService() {
                     val source = fullBitmap
                     if (source == null) {
                         finishScan("Captura recebida, mas não foi possível convertê-la em imagem.")
+                        scheduleNextScan()
                         return
                     }
                     screenWidth = source.width
                     screenHeight = source.height
 
                     if (source.width <= source.height) {
-                        finishScan("A captura veio em formato retrato. Deixe o Clash of Clans aberto na tela de busca em paisagem.")
+                        finishScan("Deixe o Clash of Clans aberto em paisagem.")
                         scheduleNextScan()
+                        source.recycle()
                         return
                     }
 
-                    // O quadro de saque fica no canto superior esquerdo da tela de batalha.
+                    if (waitingForReturn) {
+                        recognizer.process(InputImage.fromBitmap(source, 0))
+                            .addOnSuccessListener { visionText ->
+                                handleReturnScreen(visionText)
+                                Log.i(TAG, "OCR retorno: ${visionText.text}")
+                            }
+                            .addOnFailureListener { error ->
+                                publish("Aguardando a vila inicial. Não reconheci a tela; não vou tocar em nada.")
+                                Log.e(TAG, "OCR retorno falhou", error)
+                            }
+                            .addOnCompleteListener {
+                                source.recycle()
+                                scanInProgress.set(false)
+                                scheduleNextScan()
+                            }
+                        return
+                    }
+
+                    // Área do painel "Saque disponível", no canto superior esquerdo.
                     val left = (source.width * ROI_LEFT).toInt().coerceIn(0, source.width - 1)
                     val top = (source.height * ROI_TOP).toInt().coerceIn(0, source.height - 1)
                     val right = (source.width * ROI_RIGHT).toInt().coerceIn(left + 1, source.width)
@@ -86,6 +110,8 @@ class GameAccessibilityService : AccessibilityService() {
                     cropBitmap = Bitmap.createBitmap(source, left, top, right - left, bottom - top)
                     val crop = cropBitmap ?: run {
                         finishScan("Não consegui recortar a área de saque.")
+                        source.recycle()
+                        scheduleNextScan()
                         return
                     }
 
@@ -93,15 +119,16 @@ class GameAccessibilityService : AccessibilityService() {
                         .addOnSuccessListener { visionText ->
                             val loot = parseLootRegion(visionText, crop.width, crop.height)
                             if (loot == null) {
-                                publish("Não consegui confirmar ouro e elixir na área de saque. Não vou pular esta vila; tentando ler novamente.")
+                                publish("Não consegui confirmar ouro e elixir. Não vou pular esta vila; tentando ler novamente.")
                                 scheduleNextScan()
                             } else {
                                 val goldOk = loot.gold >= minimumGold
                                 val elixirOk = loot.elixir >= minimumElixir
                                 if (goldOk && elixirOk) {
-                                    monitoring = false
-                                    handler.removeCallbacks(repeatScan)
-                                    publish("VILA ENCONTRADA! Ouro: ${loot.gold} • Elixir: ${loot.elixir}. Busca parada.")
+                                    waitingForReturn = true
+                                    resumeStep = 0
+                                    publish("VILA ENCONTRADA! Ouro: ${loot.gold} • Elixir: ${loot.elixir}. Ataque manual; depois volte à vila inicial que retomarei a busca.")
+                                    scheduleNextScan()
                                 } else {
                                     publish("Vila abaixo dos mínimos • Ouro: ${loot.gold} • Elixir: ${loot.elixir}. Próxima vila…")
                                     tapNextVillage()
@@ -135,6 +162,78 @@ class GameAccessibilityService : AccessibilityService() {
         })
     }
 
+    private fun handleReturnScreen(text: Text) {
+        if (!monitoring || !waitingForReturn) return
+        val lines = text.textBlocks.flatMap { it.lines }
+        fun normalized(value: String): String =
+            Normalizer.normalize(value.uppercase(), Normalizer.Form.NFD)
+                .replace(Regex("\\p{Mn}+"), "")
+                .replace(Regex("[^A-Z0-9 ]"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+
+        val candidates = lines.mapNotNull { line ->
+            val box = line.boundingBox ?: return@mapNotNull null
+            Triple(normalized(line.text), box.centerX().toFloat(), box.centerY().toFloat())
+        }
+
+        when (resumeStep) {
+            0 -> {
+                val attack = candidates.firstOrNull { it.first == "ATACAR" }
+                val homeMarker = candidates.any {
+                    it.first == "LOJA" || it.first == "CLA" || it.first.contains("MELHORIAS") ||
+                        it.first.contains("CONSTRUTORES")
+                }
+                if (attack != null && homeMarker) {
+                    publish("Vila inicial reconhecida. Abrindo o menu de ataque…")
+                    tapAt(attack.second, attack.third) {
+                        resumeStep = 1
+                        scheduleNextScan()
+                    }
+                } else {
+                    publish("Ataque concluído? Volte à tela da vila inicial. A busca está pausada.")
+                }
+            }
+            1 -> {
+                val multiplayer = candidates.firstOrNull {
+                    it.first.contains("MULTIJOGADOR") || it.first.contains("MULTIPLAYER")
+                }
+                if (multiplayer != null) {
+                    publish("Menu de ataque reconhecido. Abrindo Multijogador…")
+                    tapAt(multiplayer.second, multiplayer.third) {
+                        resumeStep = 2
+                        scheduleNextScan()
+                    }
+                } else {
+                    publish("Aguardando o menu de ataque do Clash of Clans…")
+                }
+            }
+            2 -> {
+                val findMatch = candidates.firstOrNull {
+                    (it.first.contains("ENCONTRAR") || it.first.contains("PROCURAR") || it.first.contains("BUSCAR")) &&
+                        it.first.contains("PARTIDA")
+                }
+                if (findMatch != null) {
+                    publish("Botão de busca reconhecido. Reabrindo procura de vilas…")
+                    tapAt(findMatch.second, findMatch.third) {
+                        resumeStep = 3
+                        handler.postDelayed({
+                            if (monitoring && waitingForReturn) {
+                                waitingForReturn = false
+                                resumeStep = 0
+                                publish("Busca retomada automaticamente.")
+                                scheduleNextScan()
+                            }
+                        }, SEARCH_LOAD_DELAY_MS)
+                    }
+                } else {
+                    publish("Aguardando o botão Encontrar/Buscar partida…")
+                }
+            }
+            else -> publish("Preparando a retomada da busca…")
+        }
+    }
+
     private fun parseLootRegion(text: Text, width: Int, height: Int): Loot? {
         val lines = text.textBlocks.flatMap { it.lines }
         val normalized = lines.mapNotNull { line ->
@@ -146,7 +245,6 @@ class GameAccessibilityService : AccessibilityService() {
             Pair(centerY, value)
         }.sortedBy { it.first }
 
-        // Precisamos de dois valores independentes, em linhas diferentes, na ordem ouro/elixir.
         if (normalized.size < 2) return null
         val first = normalized[0]
         val second = normalized[1]
@@ -159,25 +257,29 @@ class GameAccessibilityService : AccessibilityService() {
             scheduleNextScan()
             return
         }
-        val path = Path().apply {
-            moveTo(screenWidth * NEXT_BUTTON_X, screenHeight * NEXT_BUTTON_Y)
+        tapAt(screenWidth * NEXT_BUTTON_X, screenHeight * NEXT_BUTTON_Y) {
+            publish("Próxima vila solicitada. Aguardando carregar…")
+            handler.postDelayed(repeatScan, NEXT_LOAD_DELAY_MS)
         }
+    }
+
+    private fun tapAt(x: Float, y: Float, onCompleted: () -> Unit) {
+        if (!monitoring) return
+        val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, 100))
             .build()
-
         val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
-                publish("Próxima vila solicitada. Aguardando carregar…")
-                handler.postDelayed(repeatScan, NEXT_LOAD_DELAY_MS)
+                onCompleted()
             }
             override fun onCancelled(gestureDescription: GestureDescription?) {
-                publish("Toque em Próxima cancelado pelo Android. Verifique a tela e a Acessibilidade.")
+                publish("Toque cancelado pelo Android. Mantive a busca pausada para evitar ação incorreta.")
                 scheduleNextScan()
             }
         }, null)
         if (!accepted) {
-            publish("Android não aceitou o toque. Nenhuma vila foi pulada.")
+            publish("Android não aceitou o toque. Mantive a busca pausada.")
             scheduleNextScan()
         }
     }
@@ -200,6 +302,7 @@ class GameAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {
         monitoring = false
+        waitingForReturn = false
         handler.removeCallbacksAndMessages(null)
         scanInProgress.set(false)
     }
@@ -215,8 +318,9 @@ class GameAccessibilityService : AccessibilityService() {
     companion object {
         const val GAME_PACKAGE = "com.supercell.clashofclans"
         private const val TAG = "ClashFarm"
-        private const val RETRY_DELAY_MS = 2200L
+        private const val RETRY_DELAY_MS = 2500L
         private const val NEXT_LOAD_DELAY_MS = 3500L
+        private const val SEARCH_LOAD_DELAY_MS = 6500L
         private const val MIN_LOOT = 10000L
         private const val MAX_LOOT = 10000000L
         private const val MIN_LINE_GAP = 0.08f
@@ -228,6 +332,7 @@ class GameAccessibilityService : AccessibilityService() {
         private const val NEXT_BUTTON_Y = 0.72f
 
         @Volatile var monitoring = false
+        @Volatile var waitingForReturn = false
         @Volatile var gameIsOpen = false
         @Volatile var minimumGold = 500000L
         @Volatile var minimumElixir = 500000L
