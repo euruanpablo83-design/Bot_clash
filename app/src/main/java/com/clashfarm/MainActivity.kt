@@ -6,48 +6,81 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 
 class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val title = TextView(this).apply { text = "ClashFarm"; textSize = 28f; gravity = Gravity.CENTER }
+
+        val title = TextView(this).apply {
+            text = "ClashFarm 0.2.0"
+            textSize = 28f
+            gravity = Gravity.CENTER
+        }
         val subtitle = TextView(this).apply {
-            text = "Protótipo para Galaxy S24 • Centro de Vila 14\nIdioma: Português"
-            textSize = 16f; gravity = Gravity.CENTER
+            text = "Galaxy S24 • Centro de Vila 14 • Português"
+            textSize = 15f
+            gravity = Gravity.CENTER
         }
         val status = TextView(this).apply {
-            text = "Status: aguardando configuração da Acessibilidade"
-            textSize = 15f; gravity = Gravity.CENTER
+            text = "Status: aguardando configuração"
+            textSize = 15f
+            gravity = Gravity.CENTER
+        }
+        val goldInput = EditText(this).apply {
+            hint = "Ouro mínimo (ex.: 500000)"
+            inputType = 2
+            setText("500000")
+        }
+        val elixirInput = EditText(this).apply {
+            hint = "Elixir mínimo (ex.: 500000)"
+            inputType = 2
+            setText("500000")
         }
         val accessibility = Button(this).apply {
-            text = "Ativar Acessibilidade"
-            setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+            text = "Abrir configurações de Acessibilidade"
+            setOnClickListener {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
         }
         val start = Button(this).apply {
-            text = "Iniciar acompanhamento"
+            text = "Iniciar busca de vilas"
             setOnClickListener {
+                GameAccessibilityService.minimumGold = goldInput.text.toString().toLongOrNull() ?: 500000L
+                GameAccessibilityService.minimumElixir = elixirInput.text.toString().toLongOrNull() ?: 500000L
                 GameAccessibilityService.monitoring = true
-                status.text = "Status: acompanhamento ativado. Abra o Clash of Clans."
+                status.text = "Busca ativada. Abra o Clash of Clans e entre na busca de adversários."
             }
         }
         val stop = Button(this).apply {
-            text = "Parar acompanhamento"
+            text = "Parar"
             setOnClickListener {
                 GameAccessibilityService.monitoring = false
-                status.text = "Status: acompanhamento parado."
+                status.text = "Busca parada."
             }
         }
         val info = TextView(this).apply {
-            text = "Esta primeira versão verifica eventos e textos acessíveis na tela do jogo. Reconhecimento de vilas, seleção de alvos e execução automática de ataques ainda precisam ser implementados e testados. Esta versão não realiza ataques nem gasta recursos."
-            textSize = 14f; gravity = Gravity.CENTER
+            text = "Esta versão detecta o jogo e faz leitura OCR da tela para registrar números encontrados. A identificação confiável de ouro/elixir e o botão Pular precisam ser validados na tela real do seu S24. Ataque e posicionamento de tropas ainda não estão ativados nesta versão."
+            textSize = 13f
+            gravity = Gravity.CENTER
         }
         val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-            setPadding(28, 36, 28, 36)
-            addView(title); addView(subtitle); addView(status)
-            addView(accessibility); addView(start); addView(stop); addView(info)
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(28, 28, 28, 28)
+            addView(title)
+            addView(subtitle)
+            addView(status)
+            addView(TextView(this@MainActivity).apply { text = "Ouro mínimo"; textSize = 14f })
+            addView(goldInput)
+            addView(TextView(this@MainActivity).apply { text = "Elixir mínimo"; textSize = 14f })
+            addView(elixirInput)
+            addView(accessibility)
+            addView(start)
+            addView(stop)
+            addView(info)
         }
         setContentView(layout)
     }
