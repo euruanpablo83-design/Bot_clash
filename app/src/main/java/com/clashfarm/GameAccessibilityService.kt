@@ -214,9 +214,22 @@ class GameAccessibilityService : AccessibilityService() {
                         it.first.contains("PARTIDA")
                 }
                 if (findMatch != null) {
-                    publish("Botão de busca reconhecido. Reabrindo procura de vilas…")
+                    publish("Busca reconhecida. Aguardando a próxima tela…")
                     tapAt(findMatch.second, findMatch.third) {
                         resumeStep = 3
+                        scheduleNextScan()
+                    }
+                } else {
+                    publish("Aguardando o botão Encontrar/Buscar partida…")
+                }
+            }
+            3 -> {
+                // Em algumas telas do fluxo multiplayer há uma confirmação adicional "Atacar".
+                val attack = candidates.firstOrNull { it.first == "ATACAR" }
+                if (attack != null) {
+                    publish("Confirmação Atacar reconhecida. Abrindo a busca…")
+                    tapAt(attack.second, attack.third) {
+                        resumeStep = 4
                         handler.postDelayed({
                             if (monitoring && waitingForReturn) {
                                 waitingForReturn = false
@@ -227,7 +240,7 @@ class GameAccessibilityService : AccessibilityService() {
                         }, SEARCH_LOAD_DELAY_MS)
                     }
                 } else {
-                    publish("Aguardando o botão Encontrar/Buscar partida…")
+                    publish("Aguardando a confirmação Atacar na tela do Multijogador…")
                 }
             }
             else -> publish("Preparando a retomada da busca…")
